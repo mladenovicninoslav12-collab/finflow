@@ -5,6 +5,7 @@ import { Search, Trash2 } from 'lucide-react';
 import {
   CATEGORY_META,
   convertCurrency,
+  DEFAULT_RATES_PER_EUR,
   formatCurrency,
   formatDate,
 } from '@/lib/formatters';
@@ -16,6 +17,7 @@ interface TransactionListProps {
   displayCurrency: Currency;
   locale: Locale;
   t: TranslationDict;
+  rates?: Record<Currency, number>;
   onDelete: (id: string) => void;
 }
 
@@ -24,6 +26,7 @@ export function TransactionList({
   displayCurrency,
   locale,
   t,
+  rates = DEFAULT_RATES_PER_EUR,
   onDelete,
 }: TransactionListProps) {
   const [search, setSearch] = useState('');
@@ -53,7 +56,6 @@ export function TransactionList({
         </h2>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Filter tipa */}
           <div className="flex rounded-xl bg-zinc-950 p-1 text-xs">
             {(['all', 'income', 'expense'] as const).map((option) => (
               <button
@@ -75,7 +77,6 @@ export function TransactionList({
             ))}
           </div>
 
-          {/* Pretraga */}
           <div className="relative flex-1 sm:w-56 sm:flex-initial">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
             <input
@@ -115,7 +116,8 @@ export function TransactionList({
                 const converted = convertCurrency(
                   tx.amount,
                   tx.currency,
-                  displayCurrency
+                  displayCurrency,
+                  rates
                 );
                 const isIncome = tx.type === 'income';
                 return (

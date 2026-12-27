@@ -6,7 +6,7 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-const RATES_PER_EUR: Record<Currency, number> = {
+export const DEFAULT_RATES_PER_EUR: Record<Currency, number> = {
   EUR: 1,
   RSD: 117.2,
   USD: 1.09,
@@ -15,11 +15,12 @@ const RATES_PER_EUR: Record<Currency, number> = {
 export function convertCurrency(
   amount: number,
   from: Currency,
-  to: Currency
+  to: Currency,
+  rates: Record<Currency, number> = DEFAULT_RATES_PER_EUR
 ): number {
   if (from === to) return amount;
-  const amountInEur = amount / RATES_PER_EUR[from];
-  return amountInEur * RATES_PER_EUR[to];
+  const amountInEur = amount / rates[from];
+  return amountInEur * rates[to];
 }
 
 export function formatCurrency(

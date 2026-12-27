@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Globe, LogOut, Trash2, TrendingUp } from 'lucide-react';
+import { Download, Globe, LogOut, Trash2, TrendingUp } from 'lucide-react';
 import { AuthPanel } from '@/components/AuthPanel';
 import {
   ExpenseChart,
@@ -12,7 +12,12 @@ import {
 import { SummaryCards } from '@/components/SummaryCards';
 import { TransactionForm } from '@/components/TransactionForm';
 import { TransactionList } from '@/components/TransactionList';
-import { CATEGORY_META, convertCurrency } from '@/lib/formatters';
+import { exportTransactionsToCsv } from '@/lib/exportCsv';
+import {
+  CATEGORY_META,
+  convertCurrency,
+  DEFAULT_RATES_PER_EUR,
+} from '@/lib/formatters';
 import { getDictionary } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
 import type {
@@ -37,6 +42,11 @@ interface DbTransactionRow {
   note: string | null;
 }
 
+interface RatesApiResponse {
+  rates: Record<Currency, number>;
+  source: 'live' | 'fallback';
+}
+
 export default function HomePage() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -46,6 +56,10 @@ export default function HomePage() {
   const [locale, setLocale] = useState<Locale>('sr');
   const [currency, setCurrency] = useState<Currency>('RSD');
   const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [rates, setRates] = useState<Record<Currency, number>>(
+    DEFAULT_RATES_PER_EUR
+  );
+  const [rateSource, setRateSource] = useState<'live' | 'fallback'>('fallback');
 
   useEffect(() => {
     try {
@@ -77,6 +91,21 @@ export default function HomePage() {
     if (!prefsLoaded) return;
     localStorage.setItem(CURRENCY_KEY, currency);
   }, [currency, prefsLoaded]);
+
+  // Povuci kurs uživo sa naše Next.js API rute
+  useEffect(() => {
+    fetch('/api/rates')
+      .then((res) => res.json())
+      .then((data: RatesApiResponse) => {
+        if (data?.rates?.RSD && data?.rates?.USD) {
+          setRates(data.rates);
+          setRateSource(data.source === 'live' ? 'live' : 'fallback');
+        }
+      })
+      .catch(() => {
+        // ostajemo na DEFAULT_RATES_PER_EUR
+      });
+  }, []);
 
   useEffect(() => {
     if (!supabase) {
@@ -146,7 +175,12 @@ export default function HomePage() {
       const categoryMap = new Map<string, number>();
 
       for (const tx of transactions) {
-        const converted = convertCurrency(tx.amount, tx.currency, currency);
+        const converted = convertCurrency(
+          tx.amount,
+          tx.currency,
+          currency,
+          rates
+        );
         const monthKey = tx.date.slice(0, 7);
         const monthEntry = monthlyMap.get(monthKey) ?? {
           income: 0,
@@ -204,7 +238,7 @@ export default function HomePage() {
         monthlyData: sortedMonths,
         categoryData: sortedCategories,
       };
-    }, [transactions, currency, locale, t]);
+    }, [transactions, currency, locale, t, rates]);
 
   async function handleAdd(tx: Transaction) {
     if (!supabase || !user) return;
@@ -318,7 +352,12 @@ export default function HomePage() {
               <h1 className="text-xl font-bold tracking-tight text-white">
                 {t.appName}
               </h1>
-              <p className="text-xs text-zinc-400">{user.email}</p>
+              <p className="text-xs text-zinc-400">
+                {user.email} · 1 EUR = {rates.RSD.toFixed(2)} RSD{' '}
+                <span className={rateSource === 'live' ? 'text-emerald-400' : 'text-zinc-500'}>
+                  ({rateSource === 'live' ? (locale === 'sr' ? 'uživo' : 'live') : 'offline'})
+                </span>
+              </p>
             </div>
           </div>
 
@@ -347,6 +386,17 @@ export default function HomePage() {
             >
               <Globe className="h-3.5 w-3.5 text-emerald-400" />
               {locale === 'sr' ? 'SR → EN' : 'EN → SR'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => exportTransactionsToCsv(transactions, locale, t)}
+              disabled={transactions.length === 0}
+              title={locale === 'sr' ? 'Izvezi u CSV (Excel)' : 'Export CSV (Excel)'}
+              className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-emerald-500/40 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">CSV</span>
             </button>
 
             <button
@@ -421,6 +471,7 @@ export default function HomePage() {
                 displayCurrency={currency}
                 locale={locale}
                 t={t}
+                rates={rates}
                 onDelete={handleDelete}
               />
             </div>
