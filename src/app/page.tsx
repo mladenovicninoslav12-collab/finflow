@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Download, Globe, LogOut, Trash2, TrendingUp } from 'lucide-react';
+import {
+  Calendar,
+  Download,
+  Globe,
+  LogOut,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react';
 import { AuthPanel } from '@/components/AuthPanel';
 import {
   ExpenseChart,
@@ -55,6 +62,7 @@ export default function HomePage() {
   const [dbError, setDbError] = useState<string | null>(null);
   const [locale, setLocale] = useState<Locale>('sr');
   const [currency, setCurrency] = useState<Currency>('RSD');
+  const [selectedPeriod, setSelectedPeriod] = useState<string>('all');
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [rates, setRates] = useState<Record<Currency, number>>(
     DEFAULT_RATES_PER_EUR
@@ -95,7 +103,10 @@ export default function HomePage() {
   // Povuci kurs uživo sa naše Next.js API rute
   useEffect(() => {
     fetch('/api/rates')
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error('Rates API error');
+        return res.json();
+      })
       .then((data: RatesApiResponse) => {
         if (data?.rates?.RSD && data?.rates?.USD) {
           setRates(data.rates);
@@ -162,83 +173,156 @@ export default function HomePage() {
       loadTransactions(user);
     } else {
       setTransactions([]);
+      setSelectedPeriod('all');
     }
   }, [user, loadTransactions]);
 
   const t = getDictionary(locale);
 
-  const { balance, income, expense, savingsRate, monthlyData, categoryData } =
-    useMemo(() => {
-      let totalIncome = 0;
-      let totalExpense = 0;
-      const monthlyMap = new Map<string, { income: number; expense: number }>();
-      const categoryMap = new Map<string, number>();
+  // Dostupne godine i meseci iz postojećih transakcija (najnoviji prvi)
+  const { availableYears, availableMonths } = useMemo(() => {
+    const yearSet = new Set<string>();
+    const monthSet = new Set<string>();
 
-      for (const tx of transactions) {
-        const converted = convertCurrency(
-          tx.amount,
-          tx.currency,
-          currency,
-          rates
-        );
-        const monthKey = tx.date.slice(0, 7);
-        const monthEntry = monthlyMap.get(monthKey) ?? {
-          income: 0,
-          expense: 0,
-        };
-
-        if (tx.type === 'income') {
-          totalIncome += converted;
-          monthEntry.income += converted;
-        } else {
-          totalExpense += converted;
-          monthEntry.expense += converted;
-          categoryMap.set(
-            tx.category,
-            (categoryMap.get(tx.category) ?? 0) + converted
-          );
-        }
-        monthlyMap.set(monthKey, monthEntry);
+    for (const tx of transactions) {
+      if (tx.date && tx.date.length >= 7) {
+        yearSet.add(tx.date.slice(0, 4));
+        monthSet.add(tx.date.slice(0, 7));
       }
+    }
 
-      const netBalance = totalIncome - totalExpense;
-      const rate = totalIncome > 0 ? (netBalance / totalIncome) * 100 : 0;
+    return {
+      availableYears: Array.from(yearSet).sort((a, b) => b.localeCompare(a)),
+      availableMonths: Array.from(monthSet).sort((a, b) => b.localeCompare(a)),
+    };
+  }, [transactions]);
 
-      const intlLocale = locale === 'sr' ? 'sr-RS' : 'en-US';
-      const sortedMonths: MonthlyPoint[] = Array.from(monthlyMap.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, values]) => {
-          const [y, m] = key.split('-').map(Number);
-          const label = new Intl.DateTimeFormat(intlLocale, {
-            month: 'short',
-            year: '2-digit',
-          }).format(new Date(y, m - 1, 1));
-          return {
-            month: label,
-            income: Math.round(values.income),
-            expense: Math.round(values.expense),
-          };
-        });
+  // Ako se obriše poslednji unos u izabranom periodu, vrati na "Svi periodi"
+  useEffect(() => {
+    if (selectedPeriod === 'all') return;
+    const stillExists =
+      selectedPeriod.length === 4
+        ? availableYears.includes(selectedPeriod)
+        : availableMonths.includes(selectedPeriod);
+    if (!stillExists) {
+      setSelectedPeriod('all');
+    }
+  }, [selectedPeriod, availableYears, availableMonths]);
 
-      const sortedCategories: CategorySlice[] = Array.from(
-        categoryMap.entries()
-      )
-        .map(([catId, value]) => ({
-          name: t.categories[catId as keyof typeof t.categories],
-          value: Math.round(value),
-          color: CATEGORY_META[catId as keyof typeof CATEGORY_META].color,
-        }))
-        .sort((a, b) => b.value - a.value);
+  // Transakcije za izabrani period (kartice, kružni grafikon, tabela, CSV)
+  const filteredTransactions = useMemo(() => {
+    if (selectedPeriod === 'all') return transactions;
+    if (selectedPeriod.length === 4) {
+      return transactions.filter((tx) =>
+        tx.date.startsWith(`${selectedPeriod}-`)
+      );
+    }
+    return transactions.filter((tx) => tx.date.startsWith(selectedPeriod));
+  }, [transactions, selectedPeriod]);
 
-      return {
-        balance: netBalance,
-        income: totalIncome,
-        expense: totalExpense,
-        savingsRate: rate,
-        monthlyData: sortedMonths,
-        categoryData: sortedCategories,
+  // Transakcije za stubičasti grafikon (kad je izabran mesec, prikazuje celu tu godinu radi poređenja)
+  const monthlyChartTransactions = useMemo(() => {
+    if (selectedPeriod === 'all') return transactions;
+    const year = selectedPeriod.slice(0, 4);
+    return transactions.filter((tx) => tx.date.startsWith(`${year}-`));
+  }, [transactions, selectedPeriod]);
+
+  const { balance, income, expense, savingsRate, categoryData } = useMemo(() => {
+    let totalIncome = 0;
+    let totalExpense = 0;
+    const categoryMap = new Map<string, number>();
+
+    for (const tx of filteredTransactions) {
+      const converted = convertCurrency(
+        tx.amount,
+        tx.currency,
+        currency,
+        rates
+      );
+
+      if (tx.type === 'income') {
+        totalIncome += converted;
+      } else {
+        totalExpense += converted;
+        categoryMap.set(
+          tx.category,
+          (categoryMap.get(tx.category) ?? 0) + converted
+        );
+      }
+    }
+
+    const netBalance = totalIncome - totalExpense;
+    const rate = totalIncome > 0 ? (netBalance / totalIncome) * 100 : 0;
+
+    const sortedCategories: CategorySlice[] = Array.from(categoryMap.entries())
+      .map(([catId, value]) => ({
+        name: t.categories[catId as keyof typeof t.categories],
+        value: Math.round(value),
+        color: CATEGORY_META[catId as keyof typeof CATEGORY_META].color,
+      }))
+      .sort((a, b) => b.value - a.value);
+
+    return {
+      balance: netBalance,
+      income: totalIncome,
+      expense: totalExpense,
+      savingsRate: rate,
+      categoryData: sortedCategories,
+    };
+  }, [filteredTransactions, currency, t, rates]);
+
+  const monthlyData = useMemo(() => {
+    const monthlyMap = new Map<string, { income: number; expense: number }>();
+
+    for (const tx of monthlyChartTransactions) {
+      const converted = convertCurrency(
+        tx.amount,
+        tx.currency,
+        currency,
+        rates
+      );
+      const monthKey = tx.date.slice(0, 7);
+      const monthEntry = monthlyMap.get(monthKey) ?? {
+        income: 0,
+        expense: 0,
       };
-    }, [transactions, currency, locale, t, rates]);
+
+      if (tx.type === 'income') {
+        monthEntry.income += converted;
+      } else {
+        monthEntry.expense += converted;
+      }
+      monthlyMap.set(monthKey, monthEntry);
+    }
+
+    const intlLocale = locale === 'sr' ? 'sr-RS' : 'en-US';
+    const sortedMonths: MonthlyPoint[] = Array.from(monthlyMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, values]) => {
+        const [y, m] = key.split('-').map(Number);
+        const label = new Intl.DateTimeFormat(intlLocale, {
+          month: 'short',
+          year: '2-digit',
+        }).format(new Date(y, m - 1, 1));
+        return {
+          month: label,
+          income: Math.round(values.income),
+          expense: Math.round(values.expense),
+        };
+      });
+
+    return sortedMonths;
+  }, [monthlyChartTransactions, currency, locale, rates]);
+
+  function formatMonthOption(monthKey: string): string {
+    const [y, m] = monthKey.split('-').map(Number);
+    const intlLocale = locale === 'sr' ? 'sr-RS' : 'en-US';
+    const label = new Intl.DateTimeFormat(intlLocale, {
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(y, m - 1, 1));
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
 
   async function handleAdd(tx: Transaction) {
     if (!supabase || !user) return;
@@ -316,6 +400,7 @@ export default function HomePage() {
     }
 
     setTransactions([]);
+    setSelectedPeriod('all');
   }
 
   async function handleSignOut() {
@@ -354,14 +439,58 @@ export default function HomePage() {
               </h1>
               <p className="text-xs text-zinc-400">
                 {user.email} · 1 EUR = {rates.RSD.toFixed(2)} RSD{' '}
-                <span className={rateSource === 'live' ? 'text-emerald-400' : 'text-zinc-500'}>
-                  ({rateSource === 'live' ? (locale === 'sr' ? 'uživo' : 'live') : 'offline'})
+                <span
+                  className={
+                    rateSource === 'live' ? 'text-emerald-400' : 'text-zinc-500'
+                  }
+                >
+                  (
+                  {rateSource === 'live'
+                    ? locale === 'sr'
+                      ? 'uživo'
+                      : 'live'
+                    : 'offline'}
+                  )
                 </span>
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs">
+              <Calendar className="h-3.5 w-3.5 text-emerald-400" />
+              <select
+                value={selectedPeriod}
+                onChange={(e) => setSelectedPeriod(e.target.value)}
+                aria-label={
+                  locale === 'sr' ? 'Filter po periodu' : 'Filter by period'
+                }
+                className="bg-zinc-900 text-xs font-medium text-zinc-200 focus:outline-none"
+              >
+                <option value="all">
+                  {locale === 'sr' ? 'Svi periodi' : 'All periods'}
+                </option>
+                {availableYears.length > 0 && (
+                  <optgroup label={locale === 'sr' ? 'Godine' : 'Years'}>
+                    {availableYears.map((year) => (
+                      <option key={year} value={year}>
+                        {locale === 'sr' ? `Cela ${year}.` : `Full ${year}`}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {availableMonths.length > 0 && (
+                  <optgroup label={locale === 'sr' ? 'Meseci' : 'Months'}>
+                    {availableMonths.map((monthKey) => (
+                      <option key={monthKey} value={monthKey}>
+                        {formatMonthOption(monthKey)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+
             <div className="flex rounded-xl border border-zinc-800 bg-zinc-900 p-1 text-xs">
               {(['RSD', 'EUR', 'USD'] as Currency[]).map((cur) => (
                 <button
@@ -390,9 +519,13 @@ export default function HomePage() {
 
             <button
               type="button"
-              onClick={() => exportTransactionsToCsv(transactions, locale, t)}
-              disabled={transactions.length === 0}
-              title={locale === 'sr' ? 'Izvezi u CSV (Excel)' : 'Export CSV (Excel)'}
+              onClick={() =>
+                exportTransactionsToCsv(filteredTransactions, locale, t)
+              }
+              disabled={filteredTransactions.length === 0}
+              title={
+                locale === 'sr' ? 'Izvezi u CSV (Excel)' : 'Export CSV (Excel)'
+              }
               className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-emerald-500/40 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
@@ -467,7 +600,7 @@ export default function HomePage() {
             </div>
             <div className="lg:col-span-2">
               <TransactionList
-                transactions={transactions}
+                transactions={filteredTransactions}
                 displayCurrency={currency}
                 locale={locale}
                 t={t}
