@@ -1,7 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Globe, Trash2, TrendingUp } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { Globe, LogOut, Trash2, TrendingUp } from 'lucide-react';
+import { AuthPanel } from '@/components/AuthPanel';
 import {
   ExpenseChart,
   type CategorySlice,
@@ -12,25 +14,41 @@ import { TransactionForm } from '@/components/TransactionForm';
 import { TransactionList } from '@/components/TransactionList';
 import { CATEGORY_META, convertCurrency } from '@/lib/formatters';
 import { getDictionary } from '@/lib/i18n';
-import type { Currency, Locale, Transaction } from '@/lib/types';
+import { supabase } from '@/lib/supabase';
+import type {
+  CategoryId,
+  Currency,
+  Locale,
+  Transaction,
+  TransactionType,
+} from '@/lib/types';
 
-const STORAGE_KEY = 'finflow_transactions_v2';
 const LOCALE_KEY = 'finflow_locale_v1';
 const CURRENCY_KEY = 'finflow_currency_v1';
 
+interface DbTransactionRow {
+  id: string;
+  title: string;
+  amount: number | string;
+  currency: Currency;
+  type: TransactionType;
+  category: CategoryId;
+  date: string;
+  note: string | null;
+}
+
 export default function HomePage() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
   const [locale, setLocale] = useState<Locale>('sr');
   const [currency, setCurrency] = useState<Currency>('RSD');
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
 
   useEffect(() => {
     try {
-      const savedTx = localStorage.getItem(STORAGE_KEY);
-      if (savedTx) {
-        const parsed = JSON.parse(savedTx) as Transaction[];
-        if (Array.isArray(parsed)) setTransactions(parsed);
-      }
       const savedLocale = localStorage.getItem(LOCALE_KEY) as Locale | null;
       if (savedLocale === 'sr' || savedLocale === 'en') setLocale(savedLocale);
       const savedCurrency = localStorage.getItem(
@@ -44,26 +62,79 @@ export default function HomePage() {
         setCurrency(savedCurrency);
       }
     } catch {
-      // Ako je localStorage oštećen, nastavljamo sa praznim stanjem
+      // ignoriši grešku čitanja localStorage
     } finally {
-      setIsLoaded(true);
+      setPrefsLoaded(true);
     }
   }, []);
 
   useEffect(() => {
-    if (!isLoaded) return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
-  }, [transactions, isLoaded]);
-
-  useEffect(() => {
-    if (!isLoaded) return;
+    if (!prefsLoaded) return;
     localStorage.setItem(LOCALE_KEY, locale);
-  }, [locale, isLoaded]);
+  }, [locale, prefsLoaded]);
 
   useEffect(() => {
-    if (!isLoaded) return;
+    if (!prefsLoaded) return;
     localStorage.setItem(CURRENCY_KEY, currency);
-  }, [currency, isLoaded]);
+  }, [currency, prefsLoaded]);
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      setUser(data.session?.user ?? null);
+      setAuthReady(true);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const loadTransactions = useCallback(async (currentUser: User) => {
+    if (!supabase) return;
+    setLoadingData(true);
+    setDbError(null);
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('id, title, amount, currency, type, category, date, note')
+      .eq('user_id', currentUser.id)
+      .order('date', { ascending: false });
+
+    if (error) {
+      setDbError(error.message);
+    } else if (data) {
+      const mapped: Transaction[] = (data as DbTransactionRow[]).map((row) => ({
+        id: row.id,
+        title: row.title,
+        amount: Number(row.amount),
+        currency: row.currency,
+        type: row.type,
+        category: row.category,
+        date: row.date,
+        note: row.note ?? undefined,
+      }));
+      setTransactions(mapped);
+    }
+    setLoadingData(false);
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      loadTransactions(user);
+    } else {
+      setTransactions([]);
+    }
+  }, [user, loadTransactions]);
 
   const t = getDictionary(locale);
 
@@ -135,19 +206,104 @@ export default function HomePage() {
       };
     }, [transactions, currency, locale, t]);
 
-  function handleAdd(tx: Transaction) {
-    setTransactions((prev) => [tx, ...prev]);
+  async function handleAdd(tx: Transaction) {
+    if (!supabase || !user) return;
+    setDbError(null);
+
+    const { data, error } = await supabase
+      .from('transactions')
+      .insert({
+        user_id: user.id,
+        title: tx.title,
+        amount: tx.amount,
+        currency: tx.currency,
+        type: tx.type,
+        category: tx.category,
+        date: tx.date,
+        note: tx.note ?? null,
+      })
+      .select('id, title, amount, currency, type, category, date, note')
+      .single();
+
+    if (error) {
+      setDbError(error.message);
+      return;
+    }
+
+    if (data) {
+      const row = data as DbTransactionRow;
+      setTransactions((prev) => [
+        {
+          id: row.id,
+          title: row.title,
+          amount: Number(row.amount),
+          currency: row.currency,
+          type: row.type,
+          category: row.category,
+          date: row.date,
+          note: row.note ?? undefined,
+        },
+        ...prev,
+      ]);
+    }
   }
 
-  function handleDelete(id: string) {
+  async function handleDelete(id: string) {
+    if (!supabase || !user) return;
+    setDbError(null);
+
+    const { error } = await supabase
+      .from('transactions')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', user.id);
+
+    if (error) {
+      setDbError(error.message);
+      return;
+    }
+
     setTransactions((prev) => prev.filter((tx) => tx.id !== id));
   }
 
-  function handleClearAll() {
-    if (transactions.length === 0) return;
-    if (window.confirm(t.actions.confirmClear)) {
-      setTransactions([]);
+  async function handleClearAll() {
+    if (!supabase || !user || transactions.length === 0) return;
+    if (!window.confirm(t.actions.confirmClear)) return;
+
+    setDbError(null);
+    const { error } = await supabase
+      .from('transactions')
+      .delete()
+      .eq('user_id', user.id);
+
+    if (error) {
+      setDbError(error.message);
+      return;
     }
+
+    setTransactions([]);
+  }
+
+  async function handleSignOut() {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+  }
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-950 text-sm text-zinc-400">
+        {locale === 'sr' ? 'Učitavanje...' : 'Loading...'}
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthPanel
+        locale={locale}
+        onToggleLocale={() => setLocale((prev) => (prev === 'sr' ? 'en' : 'sr'))}
+      />
+    );
   }
 
   return (
@@ -162,7 +318,7 @@ export default function HomePage() {
               <h1 className="text-xl font-bold tracking-tight text-white">
                 {t.appName}
               </h1>
-              <p className="text-xs text-zinc-400">{t.tagline}</p>
+              <p className="text-xs text-zinc-400">{user.email}</p>
             </div>
           </div>
 
@@ -203,10 +359,36 @@ export default function HomePage() {
               <Trash2 className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{t.actions.clearAll}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title={locale === 'sr' ? 'Odjavi se' : 'Sign out'}
+              className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {locale === 'sr' ? 'Odjavi se' : 'Sign out'}
+              </span>
+            </button>
           </div>
         </header>
 
         <main className="space-y-6">
+          {dbError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-400">
+              {dbError}
+            </div>
+          )}
+
+          {loadingData && transactions.length === 0 && (
+            <p className="text-center text-xs text-zinc-500">
+              {locale === 'sr'
+                ? 'Učitavanje transakcija iz baze...'
+                : 'Loading transactions from database...'}
+            </p>
+          )}
+
           <SummaryCards
             balance={balance}
             income={income}
