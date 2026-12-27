@@ -47,6 +47,20 @@ export function TransactionForm({
     setDate(getTodayIso());
   }, []);
 
+  const isEnglish = t.form.income === 'Income';
+  const titlePlaceholder =
+    type === 'income'
+      ? isEnglish
+        ? 'e.g. Monthly salary'
+        : 'npr. Mesečna plata'
+      : t.form.titlePlaceholder;
+  const notePlaceholder =
+    type === 'income'
+      ? isEnglish
+        ? 'e.g. Bonus, freelance project...'
+        : 'npr. Bonus, honorar...'
+      : t.form.notePlaceholder;
+
   const availableCategories =
     type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 
@@ -140,7 +154,7 @@ export function TransactionForm({
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder={t.form.titlePlaceholder}
+            placeholder={titlePlaceholder}
             className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-emerald-500"
           />
         </div>
@@ -213,7 +227,7 @@ export function TransactionForm({
             type="text"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder={t.form.notePlaceholder}
+            placeholder={notePlaceholder}
             className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-emerald-500"
           />
         </div>
