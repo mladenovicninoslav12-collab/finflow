@@ -21,6 +21,9 @@ export const metadata: Metadata = {
     'kućni budžet aplikacija',
     'RSD EUR USD kurs',
   ],
+  verification: {
+    google: 'No_2o-c8YkPQQaCiUvy3FBPBMTEgCIM05VLmG4g8d4I',
+  },
   openGraph: {
     title: 'FinFlow — Besplatni tracker finansija i budžeta',
     description:
