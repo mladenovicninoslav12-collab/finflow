@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
   Calendar,
   Download,
   Globe,
+  Lock,
   LogOut,
   Trash2,
   TrendingUp,
@@ -87,6 +88,13 @@ interface RatesApiResponse {
 export default function HomePage() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoverySuccess, setRecoverySuccess] = useState(false);
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
+
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
@@ -149,6 +157,13 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.location.hash.includes('type=recovery')
+    ) {
+      setIsPasswordRecovery(true);
+    }
+
     if (!supabase) {
       setAuthReady(true);
       return;
@@ -161,8 +176,13 @@ export default function HomePage() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(session?.user ?? null);
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+        setRecoveryError(null);
+        setRecoverySuccess(false);
+      }
     });
 
     return () => {
@@ -358,6 +378,52 @@ export default function HomePage() {
     return label.charAt(0).toUpperCase() + label.slice(1);
   }
 
+  async function handleUpdatePassword(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase) return;
+    setRecoveryError(null);
+
+    if (newPassword.length < 6) {
+      setRecoveryError(
+        locale === 'sr'
+          ? 'Nova lozinka mora imati najmanje 6 karaktera.'
+          : 'New password must be at least 6 characters.'
+      );
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setRecoveryError(
+        locale === 'sr'
+          ? 'Lozinke se ne poklapaju.'
+          : 'Passwords do not match.'
+      );
+      return;
+    }
+
+    setRecoveryLoading(true);
+    const { error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+    setRecoveryLoading(false);
+
+    if (error) {
+      setRecoveryError(error.message);
+      return;
+    }
+
+    setRecoverySuccess(true);
+    setNewPassword('');
+    setConfirmPassword('');
+    if (typeof window !== 'undefined' && window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    setTimeout(() => {
+      setIsPasswordRecovery(false);
+      setRecoverySuccess(false);
+    }, 1500);
+  }
+
   async function handleAdd(tx: Transaction) {
     if (!supabase || !user) return;
     setDbError(null);
@@ -456,6 +522,130 @@ export default function HomePage() {
         locale={locale}
         onToggleLocale={() => setLocale((prev) => (prev === 'sr' ? 'en' : 'sr'))}
       />
+    );
+  }
+
+  if (isPasswordRecovery) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-950 px-4 text-zinc-100">
+        <div className="w-full max-w-md">
+          <div className="mb-4 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setLocale((prev) => (prev === 'sr' ? 'en' : 'sr'))}
+              className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700"
+            >
+              <Globe className="h-3.5 w-3.5 text-emerald-400" />
+              {locale === 'sr' ? 'SR → EN' : 'EN → SR'}
+            </button>
+          </div>
+
+          <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/70 p-6">
+            <div className="mb-5 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                <TrendingUp className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-white">
+                  {locale === 'sr'
+                    ? 'Postavi novu lozinku'
+                    : 'Set a new password'}
+                </h1>
+                <p className="text-xs text-zinc-400">{user.email}</p>
+              </div>
+            </div>
+
+            <form onSubmit={handleUpdatePassword} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs text-zinc-400">
+                  {locale === 'sr' ? 'Nova lozinka' : 'New password'}
+                </label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder={
+                      locale === 'sr'
+                        ? 'Najmanje 6 karaktera'
+                        : 'At least 6 characters'
+                    }
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-zinc-400">
+                  {locale === 'sr'
+                    ? 'Potvrdi novu lozinku'
+                    : 'Confirm new password'}
+                </label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder={
+                      locale === 'sr'
+                        ? 'Ponovi novu lozinku'
+                        : 'Repeat new password'
+                    }
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-9 pr-3 text-sm text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {recoveryError && (
+                <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-400">
+                  {recoveryError}
+                </p>
+              )}
+
+              {recoverySuccess && (
+                <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400">
+                  {locale === 'sr'
+                    ? 'Lozinka je uspešno promenjena! Ulazim u aplikaciju...'
+                    : 'Password updated! Opening dashboard...'}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={recoveryLoading || recoverySuccess}
+                className="mt-1 w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {recoveryLoading
+                  ? locale === 'sr'
+                    ? 'Čuvanje...'
+                    : 'Saving...'
+                  : locale === 'sr'
+                    ? 'Sačuvaj novu lozinku'
+                    : 'Save new password'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPasswordRecovery(false);
+                  if (typeof window !== 'undefined' && window.location.hash) {
+                    window.history.replaceState(
+                      null,
+                      '',
+                      window.location.pathname
+                    );
+                  }
+                }}
+                className="w-full rounded-xl py-2 text-xs text-zinc-400 transition hover:text-zinc-200"
+              >
+                {locale === 'sr' ? 'Odustani i nastavi' : 'Cancel and continue'}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
     );
   }
 
