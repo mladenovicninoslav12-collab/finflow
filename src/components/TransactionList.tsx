@@ -21,6 +21,32 @@ interface TransactionListProps {
   onDelete: (id: string) => void;
 }
 
+const SR_MONTHS_SHORT = [
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'maj',
+  'jun',
+  'jul',
+  'avg',
+  'sep',
+  'okt',
+  'nov',
+  'dec',
+];
+
+function formatTxDate(dateIso: string, locale: Locale): string {
+  if (locale === 'sr') {
+    const parts = dateIso.split('-').map(Number);
+    if (parts.length === 3 && !parts.some(Number.isNaN)) {
+      const [y, m, d] = parts;
+      return `${d}. ${SR_MONTHS_SHORT[m - 1] ?? m} ${y}.`;
+    }
+  }
+  return formatDate(dateIso, locale);
+}
+
 export function TransactionList({
   transactions,
   displayCurrency,
@@ -93,59 +119,37 @@ export function TransactionList({
       {filtered.length === 0 ? (
         <p className="py-12 text-center text-sm text-zinc-500">{t.list.empty}</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-zinc-800/80 text-xs text-zinc-500">
-                <th className="pb-2.5 pr-4 font-medium">{t.list.colDate}</th>
-                <th className="pb-2.5 pr-4 font-medium">
-                  {t.list.colDescription}
-                </th>
-                <th className="pb-2.5 pr-4 font-medium">{t.list.colCategory}</th>
-                <th className="pb-2.5 pr-4 text-right font-medium">
-                  {t.list.colAmount}
-                </th>
-                <th className="pb-2.5 text-right font-medium">
-                  {t.list.colAction}
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/50">
-              {filtered.map((tx) => {
-                const meta = CATEGORY_META[tx.category];
-                const converted = convertCurrency(
-                  tx.amount,
-                  tx.currency,
-                  displayCurrency,
-                  rates
-                );
-                const isIncome = tx.type === 'income';
-                return (
-                  <tr
-                    key={tx.id}
-                    className="group transition hover:bg-zinc-800/30"
-                  >
-                    <td className="whitespace-nowrap py-3 pr-4 text-xs text-zinc-400">
-                      {formatDate(tx.date, locale)}
-                    </td>
-                    <td className="py-3 pr-4">
-                      <p className="font-medium text-zinc-100">{tx.title}</p>
+        <>
+          {/* Mobilni prikaz: čiste kartice bez horizontalnog skrolovanja */}
+          <div className="space-y-2.5 sm:hidden">
+            {filtered.map((tx) => {
+              const meta = CATEGORY_META[tx.category];
+              const converted = convertCurrency(
+                tx.amount,
+                tx.currency,
+                displayCurrency,
+                rates
+              );
+              const isIncome = tx.type === 'income';
+              return (
+                <div
+                  key={tx.id}
+                  className="rounded-xl border border-zinc-800/70 bg-zinc-950/60 p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-zinc-100">
+                        {tx.title}
+                      </p>
                       {tx.note && (
-                        <p className="text-xs text-zinc-500">{tx.note}</p>
+                        <p className="mt-0.5 truncate text-xs text-zinc-500">
+                          {tx.note}
+                        </p>
                       )}
-                    </td>
-                    <td className="whitespace-nowrap py-3 pr-4">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-800/80 px-2.5 py-1 text-xs text-zinc-300">
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: meta.color }}
-                        />
-                        {t.categories[tx.category]}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap py-3 pr-4 text-right">
+                    </div>
+                    <div className="shrink-0 text-right">
                       <p
-                        className={`font-semibold ${
+                        className={`text-sm font-semibold ${
                           isIncome ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
@@ -157,23 +161,122 @@ export function TransactionList({
                           ({formatCurrency(tx.amount, tx.currency, locale)})
                         </p>
                       )}
-                    </td>
-                    <td className="whitespace-nowrap py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onDelete(tx.id)}
-                        title={t.actions.delete}
-                        className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-800/80 px-2.5 py-0.5 text-[11px] text-zinc-300">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        {t.categories[tx.category]}
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        {formatTxDate(tx.date, locale)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onDelete(tx.id)}
+                      title={t.actions.delete}
+                      className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop prikaz: pregledna tabela */}
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-zinc-800/80 text-xs text-zinc-500">
+                  <th className="pb-2.5 pr-4 font-medium">{t.list.colDate}</th>
+                  <th className="pb-2.5 pr-4 font-medium">
+                    {t.list.colDescription}
+                  </th>
+                  <th className="pb-2.5 pr-4 font-medium">
+                    {t.list.colCategory}
+                  </th>
+                  <th className="pb-2.5 pr-4 text-right font-medium">
+                    {t.list.colAmount}
+                  </th>
+                  <th className="pb-2.5 text-right font-medium">
+                    {t.list.colAction}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/50">
+                {filtered.map((tx) => {
+                  const meta = CATEGORY_META[tx.category];
+                  const converted = convertCurrency(
+                    tx.amount,
+                    tx.currency,
+                    displayCurrency,
+                    rates
+                  );
+                  const isIncome = tx.type === 'income';
+                  return (
+                    <tr
+                      key={tx.id}
+                      className="group transition hover:bg-zinc-800/30"
+                    >
+                      <td className="whitespace-nowrap py-3 pr-4 text-xs text-zinc-400">
+                        {formatTxDate(tx.date, locale)}
+                      </td>
+                      <td className="py-3 pr-4">
+                        <p className="font-medium text-zinc-100">{tx.title}</p>
+                        {tx.note && (
+                          <p className="text-xs text-zinc-500">{tx.note}</p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap py-3 pr-4">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-800/80 px-2.5 py-1 text-xs text-zinc-300">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: meta.color }}
+                          />
+                          {t.categories[tx.category]}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap py-3 pr-4 text-right">
+                        <p
+                          className={`font-semibold ${
+                            isIncome ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {isIncome ? '+' : '-'}
+                          {formatCurrency(converted, displayCurrency, locale)}
+                        </p>
+                        {tx.currency !== displayCurrency && (
+                          <p className="text-[11px] text-zinc-500">
+                            ({formatCurrency(tx.amount, tx.currency, locale)})
+                          </p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onDelete(tx.id)}
+                          title={t.actions.delete}
+                          className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );
