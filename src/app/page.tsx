@@ -38,6 +38,36 @@ import type {
 const LOCALE_KEY = 'finflow_locale_v1';
 const CURRENCY_KEY = 'finflow_currency_v1';
 
+const SR_MONTHS_LONG = [
+  'Januar',
+  'Februar',
+  'Mart',
+  'April',
+  'Maj',
+  'Jun',
+  'Jul',
+  'Avgust',
+  'Septembar',
+  'Oktobar',
+  'Novembar',
+  'Decembar',
+];
+
+const SR_MONTHS_SHORT = [
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'maj',
+  'jun',
+  'jul',
+  'avg',
+  'sep',
+  'okt',
+  'nov',
+  'dec',
+];
+
 interface DbTransactionRow {
   id: string;
   title: string;
@@ -295,15 +325,17 @@ export default function HomePage() {
       monthlyMap.set(monthKey, monthEntry);
     }
 
-    const intlLocale = locale === 'sr' ? 'sr-RS' : 'en-US';
     const sortedMonths: MonthlyPoint[] = Array.from(monthlyMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, values]) => {
         const [y, m] = key.split('-').map(Number);
-        const label = new Intl.DateTimeFormat(intlLocale, {
-          month: 'short',
-          year: '2-digit',
-        }).format(new Date(y, m - 1, 1));
+        const label =
+          locale === 'sr'
+            ? `${SR_MONTHS_SHORT[m - 1] ?? m} ${String(y).slice(-2)}.`
+            : new Intl.DateTimeFormat('en-US', {
+                month: 'short',
+                year: '2-digit',
+              }).format(new Date(y, m - 1, 1));
         return {
           month: label,
           income: Math.round(values.income),
@@ -316,8 +348,10 @@ export default function HomePage() {
 
   function formatMonthOption(monthKey: string): string {
     const [y, m] = monthKey.split('-').map(Number);
-    const intlLocale = locale === 'sr' ? 'sr-RS' : 'en-US';
-    const label = new Intl.DateTimeFormat(intlLocale, {
+    if (locale === 'sr') {
+      return `${SR_MONTHS_LONG[m - 1] ?? m} ${y}.`;
+    }
+    const label = new Intl.DateTimeFormat('en-US', {
       month: 'long',
       year: 'numeric',
     }).format(new Date(y, m - 1, 1));
